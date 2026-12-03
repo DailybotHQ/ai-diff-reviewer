@@ -1394,6 +1394,12 @@ CLI_FINDINGS_WRITE_RESERVE_DIVISOR: int = 5
 # is never raised.
 CLI_CAP_RETRY_TURN_MULTIPLIER: int = 2
 CLI_CAP_RETRY_MAX_TURNS: int = 80
+# The `agent-max-turns` a cap-stop summary recommends: 45 covers every grok
+# review measured on consumer repositories (successful critical-tier runs used
+# up to 40). A run that already stopped at or above it is told to go
+# HEADROOM turns past the cap it hit instead.
+CLI_RECOMMENDED_AGENT_MAX_TURNS: int = 45
+CLI_RECOMMENDED_TURN_HEADROOM: int = 20
 
 # ---------------------------------------------------------------------------
 # Iteration-Aware Review (IAR) — subsystem constants
@@ -4204,6 +4210,7 @@ def _invoke_cli_agent(
     usage_parser: "Callable[[str], UsageTelemetry | None] | None" = None,
     cap_retry_argv: list[str] | None = None,
     cap_retry_turns: int = 0,
+    native_cap_turns: int = 0,
 ) -> ReviewResult:
     """Run a CLI agent subprocess and parse its findings.json output.
 
@@ -4221,6 +4228,8 @@ def _invoke_cli_agent(
     without a findings file, the single retry runs this argv instead (the
     same invocation with the cap raised to `cap_retry_turns`). None = a cap
     hit is posted as an incomplete review straight away, as before.
+    `native_cap_turns` is the first attempt's cap (0 = unknown): it scales
+    the retry's projected duration and the cap-stop advice.
     """
     log(f"Invoking {cli_name}: {' '.join(shlex.quote(a) for a in argv[:2])} …")
     attempts: int = 1 + CLI_INCOMPLETE_RETRIES
@@ -4307,10 +4316,19 @@ def _invoke_cli_agent(
             and any(m in (result.stderr or "").lower() for m in CLI_TURN_CAP_STDERR_MARKERS)
         ):
             cap_elapsed: float = time.monotonic() - started
-            if cap_elapsed > CLI_INVOCATION_TIMEOUT / 2:
+            # The retry runs up to cap_retry_turns / native_cap_turns times as
+            # many turns: skip it unless both attempts fit in one CLI timeout,
+            # so a job sized for the documented timeout is not killed mid-retry.
+            turn_ratio: float = (
+                cap_retry_turns / native_cap_turns
+                if native_cap_turns > 0 and cap_retry_turns > 0
+                else float(CLI_CAP_RETRY_TURN_MULTIPLIER)
+            )
+            if cap_elapsed * (1 + turn_ratio) > CLI_INVOCATION_TIMEOUT:
                 log(
                     f"WARNING: {cli_name} CLI stopped at its native turn cap after "
-                    f"{cap_elapsed:.0f}s — no time budget for a retry with a raised cap."
+                    f"{cap_elapsed:.0f}s — a retry with {turn_ratio:.1f}x the turns would "
+                    f"not fit the {CLI_INVOCATION_TIMEOUT}s budget; posting an incomplete review."
                 )
                 break
             # v3.4.0: the tier cap was too small for this PR. One attempt with
@@ -4350,9 +4368,7 @@ def _invoke_cli_agent(
             capped_result: ReviewResult = ReviewResult(
                 summary=(
                     f"_The {cli_name} agent reached its turn cap before writing its findings file — no inline "
-                    "findings. This is an incomplete review: set `agent-max-turns` in the workflow (45 covers "
-                    "the reviews measured so far) or mark the paths as high risk (`high-risk-paths`), then "
-                    "re-run. Re-running with the same cap usually stops at the same point._"
+                    f"findings. This is an incomplete review: {cap_stop_advice(cap_retry_turns if retry_note else native_cap_turns)}_"
                     + retry_note
                 ),
                 findings=[],
@@ -5324,6 +5340,7 @@ class GrokProvider(AgentRunnerProvider):
                 usage_parser=parse_grok_usage,
                 cap_retry_argv=retry_argv,
                 cap_retry_turns=retry_turns if retry_argv is not None else 0,
+                native_cap_turns=self.max_turns,
             )
         finally:
             try:
@@ -12701,6 +12718,26 @@ def parse_findings_file(
         findings=findings,
         overall_severity=overall_severity(severities),
         complexity=complexity_level,
+    )
+
+
+def cap_stop_advice(stopped_at: int) -> str:
+    """What a cap-stop summary tells the author to change. `stopped_at` is
+    the cap of the last attempt (0 = unknown); the advice always points
+    above it, so following it can never tighten the cap."""
+    if stopped_at <= 0:
+        target: int = CLI_RECOMMENDED_AGENT_MAX_TURNS
+        where: str = ""
+    else:
+        target = (
+            CLI_RECOMMENDED_AGENT_MAX_TURNS
+            if stopped_at < CLI_RECOMMENDED_AGENT_MAX_TURNS
+            else stopped_at + CLI_RECOMMENDED_TURN_HEADROOM
+        )
+        where = f" (this run stopped at {stopped_at} turns)"
+    return (
+        f"set `agent-max-turns: '{target}'` in the workflow{where}, then re-run. Re-running "
+        "with the same cap usually stops at the same point."
     )
 
 

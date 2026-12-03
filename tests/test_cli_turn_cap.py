@@ -67,7 +67,7 @@ class TierTurnsForTheNativeCap(unittest.TestCase):
 class CapHitRetry(unittest.TestCase):
     """v3.4.0: a tier-derived cap that proves too small is raised once."""
 
-    def _run(self, outcomes: list[tuple[int, str, bool]], *, retry: bool = True, slow: bool = False) -> tuple[Any, list[list[str]]]:
+    def _run(self, outcomes: list[tuple[int, str, bool]], *, retry: bool = True, first_seconds: float = 0.0) -> tuple[Any, list[list[str]]]:
         calls: list[list[str]] = []
         with tempfile.TemporaryDirectory() as tmp:
             findings = Path(tmp) / ".aiprr" / "findings.json"
@@ -80,7 +80,7 @@ class CapHitRetry(unittest.TestCase):
                     findings.write_text(json.dumps({"summary": "retried review", "findings": []}), encoding="utf-8")
                 return subprocess.CompletedProcess(argv, code, stdout=GROK_STDOUT, stderr=stderr)
 
-            clock = iter([0.0, 1000.0, 1000.0, 2000.0]) if slow else None
+            clock = iter([0.0, first_seconds, first_seconds, first_seconds * 4]) if first_seconds else None
             orig_run, orig_log, orig_mono = reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic
             reviewer._run_cli_process = fake_run  # type: ignore[assignment]
             reviewer.log = lambda *_a, **_k: None  # type: ignore[assignment]
@@ -91,6 +91,7 @@ class CapHitRetry(unittest.TestCase):
                     argv=["grok", "--max-turns", "8"], workspace=Path(tmp), findings_path=findings, env={},
                     cli_name="xAI Grok", usage_parser=reviewer.parse_grok_usage,
                     cap_retry_argv=["grok", "--max-turns", "16"] if retry else None, cap_retry_turns=16 if retry else 0,
+                    native_cap_turns=8,
                 )
             finally:
                 reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic = orig_run, orig_log, orig_mono  # type: ignore[assignment]
@@ -108,7 +109,8 @@ class CapHitRetry(unittest.TestCase):
         result, calls = self._run([(1, "Error: max turns reached\n", False), (1, "Error: max turns reached\n", False)])
         self.assertEqual(len(calls), 2)
         self.assertEqual(result.status, reviewer.REVIEW_STATUS_INCOMPLETE)
-        self.assertIn("agent-max-turns", result.summary)
+        self.assertIn("agent-max-turns: '45'", result.summary)
+        self.assertIn("stopped at 16 turns", result.summary)
         self.assertNotIn("split the PR", result.summary)
         self.assertIn("turn cap raised to 16", result.summary)
         self.assertEqual(result.usage.turns, 24)
@@ -118,10 +120,24 @@ class CapHitRetry(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertTrue(result.incomplete)
 
-    def test_no_retry_when_half_the_timeout_is_spent(self) -> None:
-        result, calls = self._run([(1, "Error: max turns reached\n", False)], slow=True)
+    def test_no_retry_when_a_doubled_attempt_would_not_fit_the_timeout(self) -> None:
+        # 350 s for 8 turns projects 700 s for 16: 1050 s > 900 s → no retry.
+        result, calls = self._run([(1, "Error: max turns reached\n", False)], first_seconds=350.0)
         self.assertEqual(len(calls), 1)
         self.assertTrue(result.incomplete)
+        self.assertIn("stopped at 8 turns", result.summary)
+
+    def test_retry_when_a_doubled_attempt_fits_the_timeout(self) -> None:
+        # 250 s for 8 turns projects 500 s for 16: 750 s ≤ 900 s → retry.
+        _, calls = self._run([(1, "Error: max turns reached\n", False), (0, "", True)], first_seconds=250.0)
+        self.assertEqual(len(calls), 2)
+
+    def test_cap_stop_advice_never_points_below_the_cap_hit(self) -> None:
+        self.assertIn("agent-max-turns: '45'", reviewer.cap_stop_advice(0))
+        self.assertIn("agent-max-turns: '45'", reviewer.cap_stop_advice(20))
+        self.assertIn("agent-max-turns: '80'", reviewer.cap_stop_advice(60))
+        self.assertIn("agent-max-turns: '100'", reviewer.cap_stop_advice(80))
+        self.assertIn("agent-max-turns: '65'", reviewer.cap_stop_advice(45))
 
     def test_other_nonzero_exit_is_not_retried(self) -> None:
         with self.assertRaises(RuntimeError):
@@ -158,6 +174,7 @@ class GrokCapRetryWiring(unittest.TestCase):
         self.assertEqual(retry[retry.index("--max-turns") + 1], "16")
         self.assertIn("**Turn budget: 16 turns.**", retry[retry.index("--rules") + 1])
         self.assertEqual(kw["cap_retry_turns"], 16)
+        self.assertEqual(kw["native_cap_turns"], 8)
 
     def test_explicit_agent_max_turns_is_never_raised(self) -> None:
         provider = reviewer.GrokProvider(api_key="k", model="", max_turns=8)
