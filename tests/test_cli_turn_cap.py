@@ -132,6 +132,13 @@ class CapHitRetry(unittest.TestCase):
         _, calls = self._run([(1, "Error: max turns reached\n", False), (0, "", True)], first_seconds=250.0)
         self.assertEqual(len(calls), 2)
 
+    def test_exit_zero_retry_then_cap_stop_reports_the_unraised_cap(self) -> None:
+        # The single retry went to the exit-0 path, so the cap was never raised.
+        result, calls = self._run([(0, "", False), (1, "Error: max turns reached\n", False)])
+        self.assertEqual([c[-1] for c in calls], ["8", "8"])
+        self.assertIn("stopped at 8 turns", result.summary)
+        self.assertNotIn("stopped at 16", result.summary)
+
     def test_cap_stop_advice_never_points_below_the_cap_hit(self) -> None:
         self.assertIn("agent-max-turns: '45'", reviewer.cap_stop_advice(0))
         self.assertIn("agent-max-turns: '45'", reviewer.cap_stop_advice(20))

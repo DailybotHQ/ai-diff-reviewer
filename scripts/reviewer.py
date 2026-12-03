@@ -4235,6 +4235,7 @@ def _invoke_cli_agent(
     attempts: int = 1 + CLI_INCOMPLETE_RETRIES
     carried_usage: UsageTelemetry | None = None
     retry_note: str = ""
+    cap_raised: bool = False   # True only once argv is swapped for cap_retry_argv
     result: "subprocess.CompletedProcess[str]"
     for attempt in range(1, attempts + 1):
         # A findings file that exists AFTER the subprocess must have been
@@ -4351,6 +4352,7 @@ def _invoke_cli_agent(
                 "writing a findings file._"
             )
             argv = cap_retry_argv
+            cap_raised = True
             continue
         break
 
@@ -4368,7 +4370,7 @@ def _invoke_cli_agent(
             capped_result: ReviewResult = ReviewResult(
                 summary=(
                     f"_The {cli_name} agent reached its turn cap before writing its findings file — no inline "
-                    f"findings. This is an incomplete review: {cap_stop_advice(cap_retry_turns if retry_note else native_cap_turns)}_"
+                    f"findings. This is an incomplete review: {cap_stop_advice(cap_retry_turns if cap_raised else native_cap_turns)}_"
                     + retry_note
                 ),
                 findings=[],
@@ -9275,8 +9277,8 @@ def verify_outstanding_findings(
 
 
 # v3.4.0: re-labelling without a code change re-runs the verifier-only round
-# and can never clear a finding; the narrative says what does (PLAN_004: one
-# PR was re-labelled six times before `skip-ai-review`).
+# and can never clear a finding; the narrative says what does (field data: one
+# PR was re-labelled six times before its review was skipped).
 VERIFIER_ONLY_CLEAR_HINT: str = (
     "**How to clear these findings:** re-applying the label without a code change runs this same "
     "check again and cannot clear anything. Push a fix, or — when a finding is wrong or accepted — "

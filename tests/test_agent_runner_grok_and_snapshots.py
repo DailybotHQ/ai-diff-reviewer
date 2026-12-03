@@ -218,8 +218,8 @@ class DefaultProfileBackCompatSnapshotTests(unittest.TestCase):
 
 class BudgetAwareDirectiveTests(unittest.TestCase):
     """v3.4.0: a CLI under a native turn cap is told its budget and asked to
-    write a complete findings file early (PLAN_004 — 36/69 consumer failures
-    were Grok stopping at its cap before writing anything)."""
+    write a complete findings file early (field data: 36 of 69 failed consumer
+    runs were Grok stopping at its cap before writing anything)."""
 
     def _directive(self, max_turns: int) -> str:
         return reviewer.write_findings_prompt_directive("RUBRIC", Path(".aiprr/findings.json"), max_turns=max_turns)
