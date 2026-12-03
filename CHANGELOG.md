@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [3.4.0] — 2026-12-03
+
 ### Added
 
 - **Turn-budget directive for CLI runners with a native cap (`grok`).** When the run carries a native turn cap N (the risk-tier row or `agent-max-turns`), the findings-file directive now states the budget, explains that every tool call is a turn, and asks for a complete findings file by turn N − max(3, N // 5) (8 → 5, 20 → 16, 40 → 32), overwritten in full later. An agent stopped at its cap now leaves a posted review instead of nothing. Runs without a native cap keep the byte-identical directive; `prompts/default.md` is unchanged.
