@@ -216,5 +216,44 @@ class DefaultProfileBackCompatSnapshotTests(unittest.TestCase):
                 self.assertEqual(got["env"], expected["env"])
                 self.assertEqual(got["stdin"], expected["stdin"])
 
+class BudgetAwareDirectiveTests(unittest.TestCase):
+    """v3.4.0: a CLI under a native turn cap is told its budget and asked to
+    write a complete findings file early (field data: 36 of 69 failed consumer
+    runs were Grok stopping at its cap before writing anything)."""
+
+    def _directive(self, max_turns: int) -> str:
+        return reviewer.write_findings_prompt_directive("RUBRIC", Path(".aiprr/findings.json"), max_turns=max_turns)
+
+    def test_deadline_turn_keeps_a_reserve(self) -> None:
+        self.assertEqual(
+            [reviewer.findings_write_deadline_turn(n) for n in (2, 8, 20, 30, 40, 45)],
+            [1, 5, 16, 24, 32, 36],
+        )
+
+    def test_without_a_cap_the_directive_is_unchanged(self) -> None:
+        text = self._directive(0)
+        self.assertEqual(text, reviewer.write_findings_prompt_directive("RUBRIC", Path(".aiprr/findings.json")))
+        self.assertIn("Only write the file once, at the end.", text)
+        self.assertNotIn("Turn budget", text)
+
+    def test_with_a_cap_the_budget_and_early_write_are_stated(self) -> None:
+        text = self._directive(20)
+        self.assertIn("**Turn budget: 20 turns.**", text)
+        self.assertIn("by turn 16 at the latest", text)
+        self.assertIn("overwrite it, never append", text)
+        self.assertIn("Writing the file does not end the review.", text)
+        self.assertNotIn("Only write the file once", text)
+        self.assertLess(text.index("Turn budget"), text.index("Before ending your turn"))
+
+    def test_grok_passes_its_native_cap_to_the_directive(self) -> None:
+        capped = reviewer.GrokProvider(api_key="xai-KEY", model="", max_turns=8)
+        argv = _capture_grok_call(capped)["argv"]
+        rules = argv[argv.index("--rules") + 1]
+        self.assertIn("**Turn budget: 8 turns.**", rules)
+        self.assertEqual(argv[argv.index("--max-turns") + 1], "8")
+        uncapped = _capture_grok_call(reviewer.GrokProvider(api_key="xai-KEY", model=""))["argv"]
+        self.assertNotIn("Turn budget", uncapped[uncapped.index("--rules") + 1])
+
+
 if __name__ == "__main__":
     unittest.main()

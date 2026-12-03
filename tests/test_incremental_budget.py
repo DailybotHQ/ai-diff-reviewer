@@ -122,11 +122,13 @@ class VerifierOnlyRound(unittest.TestCase):
         self.assertGreater(report.usage.input_tokens, 0)
         narrative = reviewer.render_verifier_only_narrative(verdicts, prior_head="1" * 40)
         self.assertIn("spent no review turns", narrative); self.assertIn("`src/x.py:20` (warning) — **refuted**", narrative); self.assertIn("stay open until the maintainer", narrative)
+        self.assertIn("How to clear these findings", narrative); self.assertIn("Resolve conversation", narrative)
 
     def test_without_a_verifier_everything_is_unverified_and_nothing_crashes(self) -> None:
         report, verdicts = reviewer.verify_outstanding_findings((_prior(),), policy=reviewer.VerifierPolicy(), provider=None, model="", alias="", endpoint_kind="", unavailable_reason="no backend", inventory=None)
         self.assertEqual((report.runs, report.unverified, verdicts[0][1].status, verdicts[0][1].reason), (0, 1, "unverified", "no backend"))
         self.assertIn("nothing to re-verify", reviewer.render_verifier_only_narrative([], prior_head="x" * 40))
+        self.assertNotIn("How to clear", reviewer.render_verifier_only_narrative([], prior_head="x" * 40))
 
 
 class NoChangeRoundThroughMain(unittest.TestCase):

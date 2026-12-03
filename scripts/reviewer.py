@@ -1382,6 +1382,24 @@ CLI_INVOCATION_TIMEOUT: int = 900
 # fresh attempts before the run is posted as an incomplete review.
 CLI_INCOMPLETE_RETRIES: int = 1
 CLI_TURN_CAP_STDERR_MARKERS: tuple[str, ...] = ("max turns reached",)   # a CLI that stops at its native cap exits non-zero; that is an incomplete review, not a crash (RFC-02 / BC-04)
+# Budget-aware findings directive (v3.4.0): when a CLI runs under a native turn
+# cap N, the directive states N and asks for a complete findings file by turn
+# N - reserve, reserve = max(MIN, N // DIVISOR) — 8 → 5, 20 → 16, 40 → 32. A cap
+# hit after that write posts the findings instead of an empty incomplete review.
+CLI_FINDINGS_WRITE_RESERVE_MIN_TURNS: int = 3
+CLI_FINDINGS_WRITE_RESERVE_DIVISOR: int = 5
+# Cap-hit retry (v3.4.0): a CLI stopped at a tier-derived native cap without a
+# findings file gets the single retry (shared with the exit-0 retry) with the
+# cap multiplied, bounded. An explicit `agent-max-turns` is a hard ceiling and
+# is never raised.
+CLI_CAP_RETRY_TURN_MULTIPLIER: int = 2
+CLI_CAP_RETRY_MAX_TURNS: int = 80
+# The `agent-max-turns` a cap-stop summary recommends: 45 covers every grok
+# review measured on consumer repositories (successful critical-tier runs used
+# up to 40). A run that already stopped at or above it is told to go
+# HEADROOM turns past the cap it hit instead.
+CLI_RECOMMENDED_AGENT_MAX_TURNS: int = 45
+CLI_RECOMMENDED_TURN_HEADROOM: int = 20
 
 # ---------------------------------------------------------------------------
 # Iteration-Aware Review (IAR) — subsystem constants
@@ -3944,6 +3962,10 @@ class AgentRunnerProvider:
     # filled from the prompt, never from the CLI's behaviour.
     extra_instruction_files: tuple[str, ...] = ()
     last_instruction_files_read: tuple[str, ...] = ()
+    # v3.4.0: True when the native turn cap came from the risk-tier row
+    # (`apply_native_turn_cap`), not from an explicit `agent-max-turns` — only
+    # a tier-derived cap may be raised by the cap-hit retry.
+    native_cap_from_tier: bool = False
 
     def _agent_runner_user_prompt(self, pr_context: PRContext, workspace: Path) -> str:
         """The user prompt every CLI lane sends: the v3 first message
@@ -4186,6 +4208,9 @@ def _invoke_cli_agent(
     cli_name: str,
     stdin_input: str | None = None,
     usage_parser: "Callable[[str], UsageTelemetry | None] | None" = None,
+    cap_retry_argv: list[str] | None = None,
+    cap_retry_turns: int = 0,
+    native_cap_turns: int = 0,
 ) -> ReviewResult:
     """Run a CLI agent subprocess and parse its findings.json output.
 
@@ -4198,11 +4223,22 @@ def _invoke_cli_agent(
     `stdin_input`, when provided, is piped to the subprocess' stdin. Providers
     that hit the OS ARG_MAX limit (Linux E2BIG on argv > ~128 KB) pass their
     large prompt this way instead of via a positional CLI argument.
+
+    `cap_retry_argv` (v3.4.0+): when the CLI stops at its native turn cap
+    without a findings file, the single retry runs this argv instead (the
+    same invocation with the cap raised to `cap_retry_turns`). None = a cap
+    hit is posted as an incomplete review straight away, as before.
+    `native_cap_turns` is the first attempt's cap (0 = unknown): it scales
+    the retry's projected duration and the cap-stop advice.
     """
     log(f"Invoking {cli_name}: {' '.join(shlex.quote(a) for a in argv[:2])} …")
     attempts: int = 1 + CLI_INCOMPLETE_RETRIES
     carried_usage: UsageTelemetry | None = None
     retry_note: str = ""
+    cap_raised: bool = False   # True only once argv is swapped for cap_retry_argv
+    # The raised-cap retry only gets what is left of one CLI timeout, so both
+    # attempts together never outlast a single invocation (v3.4.0).
+    attempt_timeout: int = CLI_INVOCATION_TIMEOUT
     result: "subprocess.CompletedProcess[str]"
     for attempt in range(1, attempts + 1):
         # A findings file that exists AFTER the subprocess must have been
@@ -4217,12 +4253,12 @@ def _invoke_cli_agent(
                 cwd=str(workspace),
                 env=env,
                 input=stdin_input,
-                timeout=CLI_INVOCATION_TIMEOUT,
+                timeout=attempt_timeout,
             )
         except subprocess.TimeoutExpired as e:
             timeout_msg: str = (
                 f"{cli_name} CLI exceeded the timeout of "
-                f"{CLI_INVOCATION_TIMEOUT}s. Consider lowering `agent-max-turns` "
+                f"{attempt_timeout}s. Consider lowering `agent-max-turns` "
                 f"or narrowing the PR scope."
             )
             # RFC-02: findings written before the kill are posted as they
@@ -4237,14 +4273,39 @@ def _invoke_cli_agent(
                     raise RuntimeError(timeout_msg) from e
                 partial.status = REVIEW_STATUS_TIMEOUT
                 partial.status_note = (
-                    f"{cli_name} was stopped at the {CLI_INVOCATION_TIMEOUT}s timeout — "
+                    f"{cli_name} was stopped at the {attempt_timeout}s timeout — "
                     f"{len(partial.findings)} partial finding(s) recovered from the findings file"
                 )
                 partial.summary = (partial.summary or "").rstrip() + (
                     f"\n\n---\n\n_Review timed out: {partial.status_note}._"
-                )
+                ) + retry_note
+                if carried_usage is not None:
+                    # The raised-cap retry wrote findings before the kill; both
+                    # attempts were billed, so the usage line must say so.
+                    if partial.usage is None:
+                        partial.usage = carried_usage
+                    else:
+                        partial.usage.add(carried_usage)
                 log(f"WARNING: {timeout_msg} Posting the partial findings file (status: timeout).")
                 return partial
+            if cap_raised:
+                # The raised-cap retry ran out of the remaining time without a
+                # findings file: the same soft outcome as a cap stop.
+                log(f"WARNING: {cli_name} raised-cap retry used the remaining {attempt_timeout}s without writing {findings_path} — posting an incomplete review.")
+                timed_out_retry: ReviewResult = ReviewResult(
+                    summary=(
+                        f"_The {cli_name} agent reached its turn cap, and the retry with the cap raised to "
+                        f"{cap_retry_turns} ran out of time before writing its findings file — no inline findings. "
+                        "This is an incomplete review. More turns would not have helped — the time ran out — "
+                        f"so {cap_stop_advice(native_cap_turns)} An explicit cap is never raised, so a single "
+                        "attempt then gets the full CLI time._" + retry_note
+                    ),
+                    findings=[],
+                    status=REVIEW_STATUS_INCOMPLETE,
+                    status_note=f"{cli_name} raised-cap retry stopped at the remaining {attempt_timeout}s budget without writing its findings file",
+                )
+                timed_out_retry.usage = carried_usage
+                return timed_out_retry
             raise RuntimeError(timeout_msg) from e
         if result.returncode == 0 and not findings_path.exists() and attempt < attempts:
             elapsed: float = time.monotonic() - started
@@ -4276,6 +4337,52 @@ def _invoke_cli_agent(
                 "a findings file._"
             )
             continue
+        if (
+            cap_retry_argv is not None
+            and attempt < attempts
+            and result.returncode != 0
+            and not findings_path.exists()
+            and any(m in (result.stderr or "").lower() for m in CLI_TURN_CAP_STDERR_MARKERS)
+        ):
+            cap_elapsed: float = time.monotonic() - started
+            # The retry runs up to cap_retry_turns / native_cap_turns times as
+            # many turns: skip it unless both attempts fit in one CLI timeout,
+            # so a job sized for the documented timeout is not killed mid-retry.
+            turn_ratio: float = (
+                cap_retry_turns / native_cap_turns
+                if native_cap_turns > 0 and cap_retry_turns > 0
+                else float(CLI_CAP_RETRY_TURN_MULTIPLIER)
+            )
+            if cap_elapsed * (1 + turn_ratio) > CLI_INVOCATION_TIMEOUT:
+                log(
+                    f"WARNING: {cli_name} CLI stopped at its native turn cap after "
+                    f"{cap_elapsed:.0f}s — a retry with {turn_ratio:.1f}x the turns would "
+                    f"not fit the {CLI_INVOCATION_TIMEOUT}s budget; posting an incomplete review."
+                )
+                break
+            # v3.4.0: the tier cap was too small for this PR. One attempt with
+            # the cap raised (and the budget restated in the directive) is
+            # cheaper than the label-toggle loop an incomplete review causes.
+            log(
+                f"WARNING: {cli_name} CLI stopped at its native turn cap without "
+                f"writing {findings_path} (attempt {attempt}/{attempts}); retrying "
+                f"once with the cap raised to {cap_retry_turns} turns."
+            )
+            if usage_parser is not None:
+                try:
+                    carried_usage = usage_parser(result.stdout or "")
+                except Exception as exc:  # noqa: BLE001 — telemetry never fails a run
+                    log(f"Usage parse skipped ({cli_name}, attempt {attempt}): {type(exc).__name__}: {exc}")
+                    carried_usage = None
+            retry_note = (
+                "\n\n---\n\n_Retried once with the turn cap raised to "
+                f"{cap_retry_turns}: the first attempt reached its cap before "
+                "writing a findings file._"
+            )
+            argv = cap_retry_argv
+            cap_raised = True
+            attempt_timeout = max(1, int(CLI_INVOCATION_TIMEOUT - cap_elapsed))
+            continue
         break
 
     partial_note: str = ""
@@ -4292,8 +4399,8 @@ def _invoke_cli_agent(
             capped_result: ReviewResult = ReviewResult(
                 summary=(
                     f"_The {cli_name} agent reached its turn cap before writing its findings file — no inline "
-                    "findings. This is an incomplete review: raise the risk tier (`high-risk-paths`), set "
-                    "`agent-max-turns`, or split the PR, then re-run._"
+                    f"findings. This is an incomplete review: {cap_stop_advice(cap_retry_turns if cap_raised else native_cap_turns)}_"
+                    + retry_note
                 ),
                 findings=[],
                 status=REVIEW_STATUS_INCOMPLETE,
@@ -4304,6 +4411,12 @@ def _invoke_cli_agent(
                     capped_result.usage = usage_parser(result.stdout or "")
                 except Exception as usage_exc:  # noqa: BLE001 — telemetry only; an unparsable stdout must not hide the review status
                     log(f"{cli_name}: usage unparsable after the cap: {usage_exc}")
+            if carried_usage is not None:
+                # Both attempts were billed; the tracking comment must say so.
+                if capped_result.usage is None:
+                    capped_result.usage = carried_usage
+                else:
+                    capped_result.usage.add(carried_usage)
             return capped_result
         if not findings_path.exists():
             raise RuntimeError(
@@ -5164,8 +5277,10 @@ class GrokProvider(AgentRunnerProvider):
                 "~/.grok/bin) before invoking reviewer.py."
             )
 
-    def build_argv(self, *, prompt_path: Path, instructions: str) -> list[str]:
-        """The headless invocation (pure — unit-tested directly)."""
+    def build_argv(self, *, prompt_path: Path, instructions: str, max_turns: int | None = None) -> list[str]:
+        """The headless invocation (pure — unit-tested directly). `max_turns`
+        overrides `self.max_turns` (the cap-hit retry's raised cap)."""
+        turns: int = self.max_turns if max_turns is None else max_turns
         argv: list[str] = [
             self.CLI_BIN,
             GROK_PROMPT_FILE_FLAG,
@@ -5176,8 +5291,8 @@ class GrokProvider(AgentRunnerProvider):
         ]
         if self.model and self.model != "auto":
             argv += ["-m", self.model]
-        if self.max_turns > 0:
-            argv += [GROK_MAX_TURNS_FLAG, str(self.max_turns)]
+        if turns > 0:
+            argv += [GROK_MAX_TURNS_FLAG, str(turns)]
         if self.extra_args:
             argv += shlex.split(self.extra_args)
         return argv
@@ -5205,6 +5320,7 @@ class GrokProvider(AgentRunnerProvider):
             require_complexity=require_complexity_in_findings,
             prior_findings_expected=pr_context_is_incremental(pr_context),
             max_inline_comments=max_inline_comments,
+            max_turns=self.max_turns,
         )
         if self.mcp_config_file:
             log(
@@ -5226,6 +5342,22 @@ class GrokProvider(AgentRunnerProvider):
             argv: list[str] = self.build_argv(
                 prompt_path=prompt_path, instructions=enriched_instructions
             )
+            # v3.4.0: a tier-derived cap that proves too small is raised once.
+            retry_turns: int = cap_retry_turns_for(self.max_turns) if self.native_cap_from_tier else 0
+            retry_argv: list[str] | None = None
+            if retry_turns > self.max_turns:
+                retry_argv = self.build_argv(
+                    prompt_path=prompt_path,
+                    instructions=write_findings_prompt_directive(
+                        review_instructions,
+                        findings_path,
+                        require_complexity=require_complexity_in_findings,
+                        prior_findings_expected=pr_context_is_incremental(pr_context),
+                        max_inline_comments=max_inline_comments,
+                        max_turns=retry_turns,
+                    ),
+                    max_turns=retry_turns,
+                )
             env: dict[str, str] = _build_cli_env(
                 extra_vars={GROK_API_KEY_ENV: self.api_key},
                 allow_inherited_base_urls=self.profile.is_default,
@@ -5237,6 +5369,9 @@ class GrokProvider(AgentRunnerProvider):
                 env=env,
                 cli_name=self.CLI_NAME,
                 usage_parser=parse_grok_usage,
+                cap_retry_argv=retry_argv,
+                cap_retry_turns=retry_turns if retry_argv is not None else 0,
+                native_cap_turns=self.max_turns,
             )
         finally:
             try:
@@ -9170,6 +9305,17 @@ def verify_outstanding_findings(
     return report, verdicts
 
 
+# v3.4.0: re-labelling without a code change re-runs the verifier-only round
+# and can never clear a finding; the narrative says what does (field data: one
+# PR was re-labelled six times before its review was skipped).
+VERIFIER_ONLY_CLEAR_HINT: str = (
+    "**How to clear these findings:** re-applying the label without a code change runs this same "
+    "check again and cannot clear anything. Push a fix, or — when a finding is wrong or accepted — "
+    "resolve its review thread (*Resolve conversation*) and re-apply the label: resolved threads are "
+    "not carried into the next round."
+)
+
+
 def render_verifier_only_narrative(verdicts: list[tuple["PriorFinding", FindingVerification]], *, prior_head: str) -> str:
     """The narrative of a verifier-only round: what the re-read found."""
     if not verdicts:
@@ -9180,6 +9326,7 @@ def render_verifier_only_narrative(verdicts: list[tuple["PriorFinding", FindingV
     refuted: int = sum(1 for _, v in verdicts if v.status == "refuted")
     if refuted:
         lines += ["", f"{refuted} outstanding finding(s) no longer hold at the anchor per the verifier; they stay open until the maintainer resolves the thread (no code changed, so nothing is retired automatically)."]
+    lines += ["", VERIFIER_ONLY_CLEAR_HINT]
     return "\n".join(lines)
 
 
@@ -10198,6 +10345,7 @@ def apply_native_turn_cap(provider: Any, *, provider_id: str, budget_profile: st
     if not isinstance(provider, AgentRunnerProvider) or getattr(provider, "max_turns", None) != 0:
         return False
     provider.max_turns = int(turns)
+    provider.native_cap_from_tier = True
     return True
 
 
@@ -12604,6 +12752,40 @@ def parse_findings_file(
     )
 
 
+def cap_stop_advice(stopped_at: int) -> str:
+    """What a cap-stop summary tells the author to change. `stopped_at` is
+    the cap of the last attempt (0 = unknown); the advice always points
+    above it, so following it can never tighten the cap."""
+    if stopped_at <= 0:
+        target: int = CLI_RECOMMENDED_AGENT_MAX_TURNS
+        where: str = ""
+    else:
+        target = (
+            CLI_RECOMMENDED_AGENT_MAX_TURNS
+            if stopped_at < CLI_RECOMMENDED_AGENT_MAX_TURNS
+            else stopped_at + CLI_RECOMMENDED_TURN_HEADROOM
+        )
+        where = f" (this run stopped at {stopped_at} turns)"
+    return (
+        f"set `agent-max-turns: '{target}'` in the workflow{where}, then re-run. Re-running "
+        "with the same cap usually stops at the same point."
+    )
+
+
+def cap_retry_turns_for(max_turns: int) -> int:
+    """The raised native cap for the cap-hit retry (0 when there is no cap)."""
+    if max_turns <= 0:
+        return 0
+    return min(max_turns * CLI_CAP_RETRY_TURN_MULTIPLIER, max(CLI_CAP_RETRY_MAX_TURNS, max_turns))
+
+
+def findings_write_deadline_turn(max_turns: int) -> int:
+    """The turn by which a CLI under a native cap of `max_turns` must have
+    written a complete findings file (`max_turns - reserve`, at least 1)."""
+    reserve: int = max(CLI_FINDINGS_WRITE_RESERVE_MIN_TURNS, max_turns // CLI_FINDINGS_WRITE_RESERVE_DIVISOR)
+    return max(1, max_turns - reserve)
+
+
 def write_findings_prompt_directive(
     review_instructions: str,
     findings_path: Path,
@@ -12611,6 +12793,7 @@ def write_findings_prompt_directive(
     require_complexity: bool = False,
     prior_findings_expected: bool = False,
     max_inline_comments: int = 0,
+    max_turns: int = 0,
 ) -> str:
     """Append the "write your findings to this file" directive to the
     review instructions handed to an agent-runner CLI.
@@ -12618,6 +12801,13 @@ def write_findings_prompt_directive(
     `max_inline_comments` (v2.2.0+): the effective inline cap for this
     round, stated to the agent so it prioritises instead of being truncated
     after the fact (0 = not stated).
+
+    `max_turns` (v3.4.0+): the CLI's native turn cap for this run (0 = none).
+    When set, the directive states the budget and asks for a complete
+    findings file by `findings_write_deadline_turn(max_turns)`, overwritten
+    in full later, instead of "write once at the end" — an agent stopped at
+    its cap then leaves a usable review rather than nothing. With 0 the
+    directive is byte-identical to earlier releases.
 
     Standardised so every CLI provider emits the same schema — the receiving
     parser (`parse_findings_file`) is a single implementation shared across
@@ -12640,10 +12830,29 @@ def write_findings_prompt_directive(
             "or `high`). Include it when you assess overall review difficulty."
         )
     )
+    budget_block: str = (
+        f"**Turn budget: {max_turns} turns.** Every tool call (each file read, "
+        f"search or command) uses one turn, and the session is stopped at turn "
+        f"{max_turns}. Anything not yet written to the findings file is lost "
+        "when that happens, and the review fails. Write a complete findings "
+        f"file by turn {findings_write_deadline_turn(max_turns)} at the latest "
+        "with what you have verified so far; if turns remain, keep reviewing "
+        "and overwrite the file in full with the improved version. Writing the "
+        "file does not end the review.\n\n"
+        if max_turns > 0
+        else ""
+    )
+    write_rule: str = (
+        "- Write the file as one complete JSON document every time (overwrite "
+        "it, never append): the last version written is the one posted.\n"
+        if max_turns > 0
+        else "- Only write the file once, at the end. Do NOT stream partials.\n"
+    )
     return (
         review_instructions
         + "\n\n---\n\n"
         + "## Output contract (MANDATORY)\n\n"
+        + budget_block
         + "Before ending your turn, write your review to the file:\n\n"
         + f"    {findings_path}\n\n"
         + "as JSON matching this schema (the outer fence is four backticks so "
@@ -12702,7 +12911,7 @@ def write_findings_prompt_directive(
             if max_inline_comments > 0
             else ""
         )
-        + "- Only write the file once, at the end. Do NOT stream partials.\n"
+        + write_rule
         + "- Never modify any file other than the findings file (the review "
         + "instructions above carry the triage and verification budget).\n"
         + "- The file MUST parse with Python `json.load()`. Do not hand-write "

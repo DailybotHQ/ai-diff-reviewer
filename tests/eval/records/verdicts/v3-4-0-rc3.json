@@ -1,0 +1,45 @@
+{
+  "schema_version": "verdict/1.0",
+  "candidate_runtime_sha": "3203920a0c5df3ff32b43c57ce74149052ee3095",
+  "candidate_content_sha256": "139a43d28bf8473cd77bb8b88213ac5491ba3e1a2cb820a9d6558017ced040f3",
+  "prompt_sha256": "333afcdc7ea88a5c0640c0aa432b0565a5647086398afb29381832d6260e7db6",
+  "baseline_ref": "final-rc",
+  "computed_at": "2026-12-03T15:59:21Z",
+  "paired_cells": 21,
+  "descriptive_only": false,
+  "measurements": {
+    "cost_relative_delta_point": -0.18824798650259716,
+    "cost_relative_delta_ci95": [
+      -0.26241914167565794,
+      -0.11467093093610488
+    ],
+    "recall_net_defects": 0,
+    "recall_ci95": [
+      0.0,
+      0.0
+    ],
+    "candidate_noise_floor": {
+      "replicated_cells": 21,
+      "cost_relative_spread_median": 0.44153696935198766,
+      "cost_relative_spread_mean": 0.4183606396456522,
+      "cost_relative_spread_worst": 0.8897245950252282,
+      "recall_delta_max": 0,
+      "recall_delta_cells_nonzero": 0
+    }
+  },
+  "promotable": {
+    "cost": false,
+    "recall": false,
+    "precision": false
+  },
+  "blocking": [],
+  "notes": [],
+  "thresholds": {
+    "promotable_cost_rel_delta": 0.38,
+    "promotable_recall_net_defects": 3,
+    "blocking_recall_drop_defects": 2,
+    "baseline_spread_median": 0.37,
+    "blocking_spread_median_factor": 1.5,
+    "blocking_spread_worst": 1.3
+  }
+}

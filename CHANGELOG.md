@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Turn-budget directive for CLI runners with a native cap (`grok`).** When the run carries a native turn cap N (the risk-tier row or `agent-max-turns`), the findings-file directive now states the budget, explains that every tool call is a turn, and asks for a complete findings file by turn N − max(3, N // 5) (8 → 5, 20 → 16, 40 → 32), overwritten in full later. An agent stopped at its cap now leaves a posted review instead of nothing. Runs without a native cap keep the byte-identical directive; `prompts/default.md` is unchanged.
+- **One retry with a raised cap when the CLI stops at a tier-derived turn cap without writing findings.** The cap is doubled (at most 80) for that single attempt, which shares the existing one-retry budget and runs only when the first attempt's duration, scaled by the raised cap, leaves both attempts inside one CLI timeout; both attempts are billed in the usage line. An explicit `agent-max-turns` is a hard ceiling and is never raised.
+- **Verifier-only rounds explain how to clear a finding.** Re-applying the label without a code change re-runs the same check; the review body now says so and points to pushing a fix or resolving the review thread.
+
 ### Changed
+
+- The incomplete-review message after a turn-cap stop recommends a concrete `agent-max-turns` that is always above the cap the run stopped at (45, or 20 turns past a cap already at or above 45) and no longer suggests splitting the PR — PR size did not predict cap stops.
 
 - Contributor tooling only (no runtime or prompt change): the vendored DeepWorkPlan pack moves to v8.0.6, herdr-peers to v2.2.2 and the Dailybot skill to v3.23.21, each verified against its release; the addon registry records coding-agents-kit v1.5.2, devcontainer-kit v1.4.4 and DeepWorkPlan Vim v1.1.1.
 
