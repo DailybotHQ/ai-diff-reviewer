@@ -4258,7 +4258,7 @@ def _invoke_cli_agent(
         except subprocess.TimeoutExpired as e:
             timeout_msg: str = (
                 f"{cli_name} CLI exceeded the timeout of "
-                f"{CLI_INVOCATION_TIMEOUT}s. Consider lowering `agent-max-turns` "
+                f"{attempt_timeout}s. Consider lowering `agent-max-turns` "
                 f"or narrowing the PR scope."
             )
             # RFC-02: findings written before the kill are posted as they
@@ -4273,12 +4273,19 @@ def _invoke_cli_agent(
                     raise RuntimeError(timeout_msg) from e
                 partial.status = REVIEW_STATUS_TIMEOUT
                 partial.status_note = (
-                    f"{cli_name} was stopped at the {CLI_INVOCATION_TIMEOUT}s timeout — "
+                    f"{cli_name} was stopped at the {attempt_timeout}s timeout — "
                     f"{len(partial.findings)} partial finding(s) recovered from the findings file"
                 )
                 partial.summary = (partial.summary or "").rstrip() + (
                     f"\n\n---\n\n_Review timed out: {partial.status_note}._"
-                )
+                ) + retry_note
+                if carried_usage is not None:
+                    # The raised-cap retry wrote findings before the kill; both
+                    # attempts were billed, so the usage line must say so.
+                    if partial.usage is None:
+                        partial.usage = carried_usage
+                    else:
+                        partial.usage.add(carried_usage)
                 log(f"WARNING: {timeout_msg} Posting the partial findings file (status: timeout).")
                 return partial
             if cap_raised:
@@ -4289,7 +4296,9 @@ def _invoke_cli_agent(
                     summary=(
                         f"_The {cli_name} agent reached its turn cap, and the retry with the cap raised to "
                         f"{cap_retry_turns} ran out of time before writing its findings file — no inline findings. "
-                        f"This is an incomplete review: {cap_stop_advice(native_cap_turns)}_" + retry_note
+                        "This is an incomplete review. More turns would not have helped — the time ran out — "
+                        f"so {cap_stop_advice(native_cap_turns)} An explicit cap is never raised, so a single "
+                        "attempt then gets the full CLI time._" + retry_note
                     ),
                     findings=[],
                     status=REVIEW_STATUS_INCOMPLETE,

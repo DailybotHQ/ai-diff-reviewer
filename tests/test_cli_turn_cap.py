@@ -164,7 +164,39 @@ class CapHitRetry(unittest.TestCase):
             reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic = orig_run, orig_log, orig_mono  # type: ignore[assignment]
         self.assertEqual(timeouts, [reviewer.CLI_INVOCATION_TIMEOUT, reviewer.CLI_INVOCATION_TIMEOUT - 250])
         self.assertTrue(result.incomplete)
-        self.assertIn("ran out of time", result.summary)
+        self.assertIn("More turns would not have helped", result.summary)
+        self.assertEqual(result.usage.turns, 12)
+
+    def test_retry_timeout_with_findings_bills_both_and_names_the_real_budget(self) -> None:
+        calls: list[int] = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            findings = Path(tmp) / ".aiprr" / "findings.json"
+            findings.parent.mkdir(parents=True)
+
+            def fake_run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+                calls.append(kw["timeout"])
+                if len(calls) == 1:
+                    return subprocess.CompletedProcess(argv, 1, stdout=GROK_STDOUT, stderr="Error: max turns reached\n")
+                findings.write_text(json.dumps({"summary": "early write", "findings": []}), encoding="utf-8")
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+            clock = iter([0.0, 100.0])
+            orig_run, orig_log, orig_mono = reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic
+            reviewer._run_cli_process = fake_run  # type: ignore[assignment]
+            reviewer.log = lambda *_a, **_k: None  # type: ignore[assignment]
+            reviewer.time.monotonic = lambda: next(clock, 100.0)  # type: ignore[assignment]
+            try:
+                result = reviewer._invoke_cli_agent(
+                    argv=["grok", "--max-turns", "8"], workspace=Path(tmp), findings_path=findings, env={},
+                    cli_name="xAI Grok", usage_parser=reviewer.parse_grok_usage,
+                    cap_retry_argv=["grok", "--max-turns", "16"], cap_retry_turns=16, native_cap_turns=8,
+                )
+            finally:
+                reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic = orig_run, orig_log, orig_mono  # type: ignore[assignment]
+        self.assertEqual(result.status, reviewer.REVIEW_STATUS_TIMEOUT)
+        self.assertIn("800s timeout", result.status_note)
+        self.assertIn("turn cap raised to 16", result.summary)
         self.assertEqual(result.usage.turns, 12)
 
     def test_cap_stop_advice_never_points_below_the_cap_hit(self) -> None:
