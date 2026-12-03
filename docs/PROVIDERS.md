@@ -105,7 +105,7 @@ jobs:
 
 ### Turn and budget caps per CLI
 
-- `agent-max-turns` is enforced **natively on `grok`** (`--max-turns`). Claude Code has no turn cap but exposes `--max-budget-usd <amount>` (pass it via `agent-extra-args`); Codex and Cursor expose neither — the effective bound is the 900 s invocation timeout. The run logs an accurate per-provider warning when the input cannot be forwarded.
+- `agent-max-turns` is enforced **natively on `grok`** (`--max-turns`). With any native cap the findings directive states the budget and asks for an early, complete findings file (v3.4.0); a tier-derived cap that is hit without findings is retried once doubled (≤ 80), an explicit `agent-max-turns` never is. Claude Code has no turn cap but exposes `--max-budget-usd <amount>` (pass it via `agent-extra-args`); Codex and Cursor expose neither — the effective bound is the 900 s invocation timeout. The run logs an accurate per-provider warning when the input cannot be forwarded.
 - `max-turns` (chat-completions only, default `30`) is a safety ceiling, not a target — the loop stops at `submit_review`, usually well under 10 turns.
 
 ### Billing Claude Code against a subscription (instead of API tokens)

@@ -64,5 +64,108 @@ class TierTurnsForTheNativeCap(unittest.TestCase):
         self.assertEqual(reviewer.resolve_budget("standard", profile="fixed").tier_turns, reviewer.DEFAULT_MAX_TURNS)
 
 
+class CapHitRetry(unittest.TestCase):
+    """v3.4.0: a tier-derived cap that proves too small is raised once."""
+
+    def _run(self, outcomes: list[tuple[int, str, bool]], *, retry: bool = True, slow: bool = False) -> tuple[Any, list[list[str]]]:
+        calls: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            findings = Path(tmp) / ".aiprr" / "findings.json"
+            findings.parent.mkdir(parents=True)
+
+            def fake_run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+                code, stderr, writes = outcomes[len(calls)]
+                calls.append(argv)
+                if writes:
+                    findings.write_text(json.dumps({"summary": "retried review", "findings": []}), encoding="utf-8")
+                return subprocess.CompletedProcess(argv, code, stdout=GROK_STDOUT, stderr=stderr)
+
+            clock = iter([0.0, 1000.0, 1000.0, 2000.0]) if slow else None
+            orig_run, orig_log, orig_mono = reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic
+            reviewer._run_cli_process = fake_run  # type: ignore[assignment]
+            reviewer.log = lambda *_a, **_k: None  # type: ignore[assignment]
+            if clock is not None:
+                reviewer.time.monotonic = lambda: next(clock)  # type: ignore[assignment]
+            try:
+                result = reviewer._invoke_cli_agent(
+                    argv=["grok", "--max-turns", "8"], workspace=Path(tmp), findings_path=findings, env={},
+                    cli_name="xAI Grok", usage_parser=reviewer.parse_grok_usage,
+                    cap_retry_argv=["grok", "--max-turns", "16"] if retry else None, cap_retry_turns=16 if retry else 0,
+                )
+            finally:
+                reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic = orig_run, orig_log, orig_mono  # type: ignore[assignment]
+        return result, calls
+
+    def test_cap_hit_then_success_posts_the_retry_and_bills_both(self) -> None:
+        result, calls = self._run([(1, "Error: max turns reached\n", False), (0, "", True)])
+        self.assertEqual([c[-1] for c in calls], ["8", "16"])
+        self.assertFalse(result.incomplete)
+        self.assertIn("retried review", result.summary)
+        self.assertIn("turn cap raised to 16", result.summary)
+        self.assertEqual(result.usage.turns, 24)
+
+    def test_cap_hit_twice_is_incomplete_with_both_attempts_billed(self) -> None:
+        result, calls = self._run([(1, "Error: max turns reached\n", False), (1, "Error: max turns reached\n", False)])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result.status, reviewer.REVIEW_STATUS_INCOMPLETE)
+        self.assertIn("agent-max-turns", result.summary)
+        self.assertNotIn("split the PR", result.summary)
+        self.assertIn("turn cap raised to 16", result.summary)
+        self.assertEqual(result.usage.turns, 24)
+
+    def test_no_retry_argv_keeps_the_single_attempt(self) -> None:
+        result, calls = self._run([(1, "Error: max turns reached\n", False)], retry=False)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(result.incomplete)
+
+    def test_no_retry_when_half_the_timeout_is_spent(self) -> None:
+        result, calls = self._run([(1, "Error: max turns reached\n", False)], slow=True)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(result.incomplete)
+
+    def test_other_nonzero_exit_is_not_retried(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self._run([(2, "boom\n", False)])
+
+    def test_retry_turns_are_doubled_and_bounded(self) -> None:
+        self.assertEqual([reviewer.cap_retry_turns_for(n) for n in (0, 8, 20, 40, 45, 90)], [0, 16, 40, 80, 80, 90])
+
+
+class GrokCapRetryWiring(unittest.TestCase):
+    def _kwargs(self, provider: Any) -> dict[str, Any]:
+        captured: dict[str, Any] = {}
+
+        def fake_invoke(**kw: Any) -> Any:
+            captured.update(kw)
+            return reviewer.ReviewResult(summary="ok", findings=[])
+
+        orig = reviewer._invoke_cli_agent
+        reviewer._invoke_cli_agent = fake_invoke  # type: ignore[assignment]
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                ctx = reviewer.PRContext(title="t", author="a", head_ref="h", base_ref="main", state="open", additions=1, deletions=0, commits=1, body="b")
+                provider.run_review(pr_context=ctx, review_instructions="RUBRIC", workspace=Path(td), output_dir=Path(td))
+        finally:
+            reviewer._invoke_cli_agent = orig  # type: ignore[assignment]
+        return captured
+
+    def test_tier_cap_gets_a_raised_retry_with_a_matching_directive(self) -> None:
+        provider = reviewer.GrokProvider(api_key="k", model="")
+        self.assertTrue(reviewer.apply_native_turn_cap(provider, provider_id="grok", budget_profile=reviewer.BUDGET_PROFILE_AUTO, turns=8))
+        self.assertTrue(provider.native_cap_from_tier)
+        kw = self._kwargs(provider)
+        retry = kw["cap_retry_argv"]
+        self.assertEqual(retry[retry.index("--max-turns") + 1], "16")
+        self.assertIn("**Turn budget: 16 turns.**", retry[retry.index("--rules") + 1])
+        self.assertEqual(kw["cap_retry_turns"], 16)
+
+    def test_explicit_agent_max_turns_is_never_raised(self) -> None:
+        provider = reviewer.GrokProvider(api_key="k", model="", max_turns=8)
+        self.assertFalse(reviewer.apply_native_turn_cap(provider, provider_id="grok", budget_profile=reviewer.BUDGET_PROFILE_AUTO, turns=20))
+        kw = self._kwargs(provider)
+        self.assertIsNone(kw["cap_retry_argv"])
+        self.assertEqual(kw["cap_retry_turns"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
