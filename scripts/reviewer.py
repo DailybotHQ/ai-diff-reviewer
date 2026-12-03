@@ -4236,6 +4236,9 @@ def _invoke_cli_agent(
     carried_usage: UsageTelemetry | None = None
     retry_note: str = ""
     cap_raised: bool = False   # True only once argv is swapped for cap_retry_argv
+    # The raised-cap retry only gets what is left of one CLI timeout, so both
+    # attempts together never outlast a single invocation (v3.4.0).
+    attempt_timeout: int = CLI_INVOCATION_TIMEOUT
     result: "subprocess.CompletedProcess[str]"
     for attempt in range(1, attempts + 1):
         # A findings file that exists AFTER the subprocess must have been
@@ -4250,7 +4253,7 @@ def _invoke_cli_agent(
                 cwd=str(workspace),
                 env=env,
                 input=stdin_input,
-                timeout=CLI_INVOCATION_TIMEOUT,
+                timeout=attempt_timeout,
             )
         except subprocess.TimeoutExpired as e:
             timeout_msg: str = (
@@ -4278,6 +4281,22 @@ def _invoke_cli_agent(
                 )
                 log(f"WARNING: {timeout_msg} Posting the partial findings file (status: timeout).")
                 return partial
+            if cap_raised:
+                # The raised-cap retry ran out of the remaining time without a
+                # findings file: the same soft outcome as a cap stop.
+                log(f"WARNING: {cli_name} raised-cap retry used the remaining {attempt_timeout}s without writing {findings_path} — posting an incomplete review.")
+                timed_out_retry: ReviewResult = ReviewResult(
+                    summary=(
+                        f"_The {cli_name} agent reached its turn cap, and the retry with the cap raised to "
+                        f"{cap_retry_turns} ran out of time before writing its findings file — no inline findings. "
+                        f"This is an incomplete review: {cap_stop_advice(native_cap_turns)}_" + retry_note
+                    ),
+                    findings=[],
+                    status=REVIEW_STATUS_INCOMPLETE,
+                    status_note=f"{cli_name} raised-cap retry stopped at the remaining {attempt_timeout}s budget without writing its findings file",
+                )
+                timed_out_retry.usage = carried_usage
+                return timed_out_retry
             raise RuntimeError(timeout_msg) from e
         if result.returncode == 0 and not findings_path.exists() and attempt < attempts:
             elapsed: float = time.monotonic() - started
@@ -4353,6 +4372,7 @@ def _invoke_cli_agent(
             )
             argv = cap_retry_argv
             cap_raised = True
+            attempt_timeout = max(1, int(CLI_INVOCATION_TIMEOUT - cap_elapsed))
             continue
         break
 

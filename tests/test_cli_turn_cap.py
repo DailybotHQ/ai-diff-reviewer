@@ -139,6 +139,34 @@ class CapHitRetry(unittest.TestCase):
         self.assertIn("stopped at 8 turns", result.summary)
         self.assertNotIn("stopped at 16", result.summary)
 
+    def test_retry_gets_only_the_remaining_timeout_and_soft_fails_on_it(self) -> None:
+        timeouts: list[int] = []
+
+        def fake_run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+            timeouts.append(kw["timeout"])
+            if len(timeouts) == 1:
+                return subprocess.CompletedProcess(argv, 1, stdout=GROK_STDOUT, stderr="Error: max turns reached\n")
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+        clock = iter([0.0, 250.0])
+        orig_run, orig_log, orig_mono = reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic
+        reviewer._run_cli_process = fake_run  # type: ignore[assignment]
+        reviewer.log = lambda *_a, **_k: None  # type: ignore[assignment]
+        reviewer.time.monotonic = lambda: next(clock, 250.0)  # type: ignore[assignment]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                result = reviewer._invoke_cli_agent(
+                    argv=["grok", "--max-turns", "8"], workspace=Path(tmp), findings_path=Path(tmp) / ".aiprr" / "findings.json",
+                    env={}, cli_name="xAI Grok", usage_parser=reviewer.parse_grok_usage,
+                    cap_retry_argv=["grok", "--max-turns", "16"], cap_retry_turns=16, native_cap_turns=8,
+                )
+        finally:
+            reviewer._run_cli_process, reviewer.log, reviewer.time.monotonic = orig_run, orig_log, orig_mono  # type: ignore[assignment]
+        self.assertEqual(timeouts, [reviewer.CLI_INVOCATION_TIMEOUT, reviewer.CLI_INVOCATION_TIMEOUT - 250])
+        self.assertTrue(result.incomplete)
+        self.assertIn("ran out of time", result.summary)
+        self.assertEqual(result.usage.turns, 12)
+
     def test_cap_stop_advice_never_points_below_the_cap_hit(self) -> None:
         self.assertIn("agent-max-turns: '45'", reviewer.cap_stop_advice(0))
         self.assertIn("agent-max-turns: '45'", reviewer.cap_stop_advice(20))
