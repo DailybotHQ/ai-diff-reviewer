@@ -9,9 +9,9 @@
       "sourceType": "github"
     },
     "dailybot": {
-      "commit": "03680e5857c8d7c876e70cc4c6da10bb1c4f1a48",
-      "computedHash": "d60ae898629ab10f6510dbedc7949637e90d0a9284bd336c043ab65823646819",
-      "ref": "v3.23.21",
+      "commit": "afc2b6f1ec0a9f570f5ef4df1e63a147125e124b",
+      "computedHash": "3d241c9140cb6ba9d89f03b1699e64940f39a1f885d64842bb67c00cbffb0821",
+      "ref": "v3.25.1",
       "skillPath": "skills/dailybot/SKILL.md",
       "source": "DailybotHQ/agent-skill",
       "sourceType": "github"
@@ -25,9 +25,9 @@
       "sourceType": "github"
     },
     "herdr-peers": {
-      "commit": "b59c569dd0f52d7e409fcea41a3bef3955aaa180",
-      "computedHash": "a437fda623d67a3246e44df2c634206fc789026b1f23e62fd890b0642a2590ef",
-      "ref": "v2.2.2",
+      "commit": "6807ce264c9ee5e180387d02991e54357f620051",
+      "computedHash": "53d7c35e1cc74581cab60ee4c7021c22a6ca09cbfc0f45ba8206f77d39fb8787",
+      "ref": "v2.4.0",
       "skillPath": "skills/herdr-peers/SKILL.md",
       "source": "DailybotHQ/herdr-peers",
       "sourceType": "github"
