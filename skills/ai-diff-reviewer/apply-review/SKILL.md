@@ -1054,12 +1054,12 @@ path + line range is reachable in the current working tree.
 3. **Preview the change**. Show a compact 3-way diff:
    ```
    <path>:<start>–<end>
-   
+
    - [existing line 1]
    - [existing line 2]
    + [suggestion line 1]
    + [suggestion line 2]
-   
+
    Apply? (yes / no / edit)
    ```
 4. **On yes** — use the `Edit` tool to write the file. Confirm:
@@ -1307,7 +1307,7 @@ Skill:
      - Deferred: 0
      - Skipped:  0
      - Unaddressed: 1 info finding (optional)
-     
+
      Ready to push — no blocking findings.
 ```
 
@@ -1377,7 +1377,7 @@ Developer: "apply"
 Skill:
   6a.1  Reading src/auth.ts... pre-image matches (lines 55–58 unchanged
         since review SHA b3f0e12).
-        
+
         Preview:
           - const q = `SELECT id FROM users WHERE email = '${email}'`
           - const q2 = `${q} AND password_hash = '${hashPassword(password)}'`
@@ -1388,7 +1388,7 @@ Skill:
           +   [email, hashPassword(password)]
           + );
           + if (!user) throw new AuthError('invalid');
-        
+
         Apply? (yes / no / edit)
 
 Developer: "yes"
@@ -1401,13 +1401,13 @@ Skill:
       Only the anthropic leg flagged this. The other 2 legs saw the
       same lines but didn't call it critical — could be leg-specific
       sensitivity to unbounded caches, or a real gap.
-      
+
       No suggestion block; anthropic's body:
-      
+
         The cache key includes the raw request body which grows
         unbounded with unique payloads. Consider a bounded LRU
         (`lru-cache`) or hashing the key to fixed length.
-      
+
       Options: defer / skip / discuss / stop
 
 Developer: "defer"
@@ -1468,7 +1468,7 @@ Skill:
      - Deferred:  0
      - Skipped:   0
      - Unaddressed: 3 (from stale review — waiting for CI to re-review)
-     
+
      Next: `gh pr checks 199 --watch` and re-run me when the fresh
      review lands.
 ```
