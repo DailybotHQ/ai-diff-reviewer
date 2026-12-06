@@ -1,9 +1,9 @@
 {
   "skills": {
     "ai-diff-reviewer": {
-      "commit": "4641383353da306e86eb2d2b894daf2d2e562fdf",
-      "computedHash": "a5c0a1e28b9caa16c15f887d36c817dbc7690f539a9ebeafa14a9fa9bb22e443",
-      "ref": "v3.4.2",
+      "commit": "c7db64773a9a918eb1a681705afc7ad5947f7342",
+      "computedHash": "af107a62f2780c307551729538946e5515a9762662d3cde6520e2997d3fcc5db",
+      "ref": "v3.4.3",
       "skillPath": "skills/ai-diff-reviewer/SKILL.md",
       "source": "DailybotHQ/ai-diff-reviewer",
       "sourceType": "github"
