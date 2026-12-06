@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Contributor tooling only (no runtime, prompt or `action.yml` change): the vendored DeepWorkPlan pack moves to v8.1.4, herdr-peers to v2.4.2 and the Dailybot skill to v3.25.3, each installed from its release tag and verified (`SHA256SUMS` for the pack and herdr-peers); the addon registry records AI Diff Reviewer v3.4.2 and devcontainer-kit v1.5.0.
 
+### Fixed
+
+- Companion skill: the `setup` reference links the Iteration-Aware Review specification by its published URL, so the link works in a standalone skills.sh install, and the `apply-review` examples drop whitespace-only lines (#103, thanks @j-mauro-r).
+
 ## [3.4.2] — 2026-12-06
 
 ### Changed
