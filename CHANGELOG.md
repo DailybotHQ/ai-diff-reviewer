@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- Contributor tooling only (no runtime, prompt or `action.yml` change): the vendored DeepWorkPlan pack moves to v8.1.0 (loop next-action and plan-status helpers), herdr-peers to v2.4.0 and the Dailybot skill to v3.25.1, each installed from its release tag and verified against the release (`SHA256SUMS` for the pack and herdr-peers); the addon registry records coding-agents-kit v1.6.0 and AI Diff Reviewer v3.4.0.
+- CI: the release workflow pins `softprops/action-gh-release` v3.0.5.
 
 ## [3.4.0] — 2026-12-03
 
