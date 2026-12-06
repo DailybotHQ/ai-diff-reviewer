@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- Contributor tooling only (no runtime, prompt or `action.yml` change): the vendored DeepWorkPlan pack moves to v8.1.2, herdr-peers to v2.4.1 and the Dailybot skill to v3.25.2, each installed from its release tag and verified (`SHA256SUMS` for the pack and herdr-peers); the addon registry records coding-agents-kit v1.6.1 and DeepWorkPlan Vim v1.1.2.
 
 ## [3.4.1] — 2026-12-06
 
