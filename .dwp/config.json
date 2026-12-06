@@ -2,15 +2,15 @@
   "addons": {
     "agentkit": {
       "enabled": true,
-      "version": "v1.6.0"
+      "version": "v1.6.1"
     },
     "ai-diff-reviewer": {
       "enabled": true,
-      "version": "v3.4.0"
+      "version": "v3.4.1"
     },
     "dailybot": {
       "enabled": true,
-      "version": "v3.25.1"
+      "version": "v3.25.2"
     },
     "devcontainer": {
       "enabled": false,
@@ -19,12 +19,12 @@
     },
     "herdr": {
       "enabled": true,
-      "version": "v2.4.0"
+      "version": "v2.4.1"
     },
     "vim": {
       "enabled": false,
       "note": "Pure tooling repository with no development container/editor layer; host tools left untouched",
-      "version": "v1.1.1"
+      "version": "v1.1.2"
     }
   },
   "benchmark": {
