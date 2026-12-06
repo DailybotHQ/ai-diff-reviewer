@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [3.4.3] — 2026-12-06
+
 ### Changed
 
 - Contributor tooling only (no runtime, prompt or `action.yml` change): the vendored DeepWorkPlan pack moves to v8.1.4, herdr-peers to v2.4.2 and the Dailybot skill to v3.25.3, each installed from its release tag and verified (`SHA256SUMS` for the pack and herdr-peers); the addon registry records AI Diff Reviewer v3.4.2 and devcontainer-kit v1.5.0.
