@@ -6,11 +6,11 @@
     },
     "ai-diff-reviewer": {
       "enabled": true,
-      "version": "v3.4.2"
+      "version": "v3.4.3"
     },
     "dailybot": {
       "enabled": true,
-      "version": "v3.25.3"
+      "version": "v3.25.6"
     },
     "devcontainer": {
       "enabled": false,
