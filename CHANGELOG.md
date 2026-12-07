@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- Contributor tooling only (no runtime, prompt or `action.yml` change): the vendored Dailybot skill moves to v3.25.6, installed from its release tag (lockfile commit equals the tag commit); the addon registry records AI Diff Reviewer v3.4.3.
 
 ## [3.4.3] — 2026-12-06
 
