@@ -273,14 +273,18 @@ jobs:
 
           # Pin to the exact tag we just cut instead of letting `update`
           # pick "the newest matching tag". If the tag isn't visible yet
-          # (propagation lag, publish failure), `npx skills add @<tag>`
+          # (propagation lag, publish failure), the pinned `npx skills add`
           # fails loudly here — that's the whole point of the smoke test.
           # A silent "already up to date" from `update` would let a
           # broken release slip through, which is exactly the failure
           # mode the finding on the previous iteration of this step
-          # flagged (PR #25 warning #1). Hard-pinning + `--force` keeps
-          # the outcome deterministic even if the vendored tree is
-          # already at some newer or equal state.
+          # flagged (PR #25 warning #1). Hard-pinning keeps the outcome
+          # deterministic even if the vendored tree is already at some
+          # newer or equal state: skills 1.11.0 overwrites an existing
+          # install by default and rejects `--force` on `add`
+          # (SKILLS_UNKNOWN_OPTION), so the CLI is pinned to that version
+          # and the source is the tree URL, which pins the tag on every
+          # CLI version (`owner/repo@<tag>` is not honoured by all).
           #
           # Two separate `--yes` flags below — they mean different things
           # and both are required in a non-TTY (Actions) environment:
@@ -293,9 +297,10 @@ jobs:
           #     failure — the picker hung, `skills add` never wrote to
           #     `.agents/`, and the sanity check below correctly refused
           #     to commit the stale 1.6.0 snapshot.
-          echo "::group::npx skills add DailybotHQ/ai-diff-reviewer@${NEW_VERSION} --skill ai-diff-reviewer --force -y"
-          npx --yes skills add "DailybotHQ/ai-diff-reviewer@${NEW_VERSION}" \
-            --skill ai-diff-reviewer --force -y
+          SKILL_SOURCE="https://github.com/DailybotHQ/ai-diff-reviewer/tree/${NEW_VERSION}"
+          echo "::group::npx skills@1.11.0 add ${SKILL_SOURCE} --skill ai-diff-reviewer -y"
+          npx --yes skills@1.11.0 add "${SKILL_SOURCE}" \
+            --skill ai-diff-reviewer -y
           echo "::endgroup::"
 
           # Explicit invariant assertion: the vendored SKILL.md's
@@ -316,7 +321,7 @@ jobs:
           fi
           echo "OK: vendored ai-diff-reviewer at ${NEW_VERSION} (verified)"
 
-          # Empty diff after a `--force` add with a matching version
+          # Empty diff after a pinned add with a matching version
           # assertion means the working copy was already at this tag —
           # no commit needed (idempotent), but the smoke test PASSED
           # (the pinned fetch + version check both succeeded).

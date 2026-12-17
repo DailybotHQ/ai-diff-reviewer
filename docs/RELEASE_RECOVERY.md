@@ -209,8 +209,10 @@ the pre-release version. Fix that in one PR:
 git checkout main && git pull
 git checkout -b chore/refresh-vendored-vX.Y.Z
 
-npx --yes skills add "DailybotHQ/ai-diff-reviewer@vX.Y.Z" \
-  --skill ai-diff-reviewer --force
+# skills 1.11.0 rejects `--force` on `add` and overwrites an existing
+# install by default; the tree URL pins the tag on every CLI version.
+npx --yes skills@1.11.0 add "https://github.com/DailybotHQ/ai-diff-reviewer/tree/vX.Y.Z" \
+  --skill ai-diff-reviewer -y
 
 # Verify the vendored SKILL.md matches the just-published tag.
 VENDORED=$(sed -nE 's/^version:[[:space:]]*"([^"]+)".*/\1/p' \
