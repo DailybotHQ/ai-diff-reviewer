@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [3.4.5] — 2026-12-17
+
 ### Fixed
 
 - Release automation: the Step 3.5 dogfood refresh, and its manual recovery in `docs/RELEASE_RECOVERY.md` §6, install the vendored skill with `skills@1.11.0` from the release tree URL without `--force`, which skills 1.11.0 rejects with `SKILLS_UNKNOWN_OPTION`; the version assertion is unchanged.
